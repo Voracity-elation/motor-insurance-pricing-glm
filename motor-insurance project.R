@@ -238,11 +238,11 @@ sev <- sev %>% mutate(ClaimAmountCapped = pmin(ClaimAmount, cap))
 stopifnot(isTRUE(all.equal(sum(sev$ClaimAmountCapped),
                            sum(policy$TotalClaimCapped))))
 dir.create("data", showWarnings = FALSE)
-saveRDS(policy, "data/policy.rds")
-saveRDS(sev,    "data/sev_clean.rds")
+#saveRDS(policy, "data/policy.rds")
+#saveRDS(sev,    "data/sev_clean.rds")
 
 # test that it reloads identically
-stopifnot(identical(readRDS("data/policy.rds"), policy))
+#stopifnot(identical(readRDS("data/policy.rds"), policy))
 nrow(policy);str(policy)
 summary(policy)
 summary(policy$Exposure)
@@ -477,5 +477,5 @@ for (v in c("DrivAgeBand","BonusMalusBand","VehPowerBand","VehAgeBand",
 }
 
 # ---- 5. Save the split so both models use the same one ----
-saveRDS(train, "data/train.rds")
-saveRDS(test,  "data/test.rds")
+#saveRDS(train, "data/train.rds")
+#saveRDS(test,  "data/test.rds")
