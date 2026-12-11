@@ -1,0 +1,9 @@
+"item","value"
+"train_rows",474278
+"test_rows",203262
+"avg_claim_capped",1926.28581892605
+"baseline_frequency",0.0458272478672603
+"baseline_pure_premium",88.2763776871127
+"freq_dispersion",1.74496878691504
+"test_actual_loss",15258076.42
+"test_predicted_loss",15265424.0151142
