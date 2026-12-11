@@ -479,3 +479,242 @@ for (v in c("DrivAgeBand","BonusMalusBand","VehPowerBand","VehAgeBand",
 # ---- 5. Save the split so both models use the same one ----
 #saveRDS(train, "data/train.rds")
 #saveRDS(test,  "data/test.rds")
+
+
+factors <- c("DrivAgeBand","BonusMalusBand","VehPowerBand","VehAgeBand",
+             "Area","VehBrand","VehGas","Region")
+rhs <- paste(factors, collapse = " + ")
+
+m_raw <- glm(as.formula(paste("ClaimNb ~", rhs, "+ offset(log(Exposure))")),
+             family = poisson, data = train)
+m_cap <- glm(as.formula(paste("ClaimNb_cap ~", rhs, "+ offset(log(Exposure))")),
+             family = poisson, data = train)
+
+summary(m_cap)
+# dispersion: about 1 is fine, well above 1 means overdispersed
+sapply(list(raw = m_raw, cap = m_cap),
+       function(m) sum(residuals(m, "pearson")^2) / m$df.residual)
+
+# test predictions (expected claim counts, offset included)
+test$pred_raw <- predict(m_raw, test, type = "response")
+test$pred_cap <- predict(m_cap, test, type = "response")
+
+# Poisson deviance (lower is better)
+dev <- function(y, mu) 2 * sum(ifelse(y > 0, y * log(y / mu), 0) - (y - mu))
+c(raw = dev(test$ClaimNb,     test$pred_raw),
+  cap = dev(test$ClaimNb_cap, test$pred_cap))
+
+# actual vs expected overall
+c(actual = sum(test$ClaimNb_cap), expected = sum(test$pred_cap))
+
+m <- m_cap   # or m_raw, whichever predicted better
+rel <- data.frame(exp(cbind(relativity = coef(m), confint.default(m))))
+names(rel) <- c("relativity", "lower", "upper")
+round(rel, 3)
+
+exp(coef(m)["(Intercept)"])   # baseline frequency for the reference profile
+
+names(train)[grepl("claim", names(train), ignore.case = TRUE)]
+train$ClaimNb_cap <- pmin(train$ClaimNb, 4)
+test$ClaimNb_cap  <- pmin(test$ClaimNb, 4)
+max(train$ClaimNb_cap)
+sum(train$ClaimNb) - sum(train$ClaimNb_cap)
+m_cap <- glm(as.formula(paste("ClaimNb_cap ~", rhs, "+ offset(log(Exposure))")),
+             family = poisson, data = train)
+c(m_raw$converged, m_cap$converged)
+sum(is.na(coef(m_raw))); sum(is.na(coef(m_cap)))
+head(test[, c("Exposure", "ClaimNb", "pred_raw", "pred_cap")])
+summary(test$pred_cap)
+c(raw_model = dev(test$ClaimNb_cap, test$pred_raw),
+  cap_model = dev(test$ClaimNb_cap, test$pred_cap))
+c(raw_model = dev(test$ClaimNb, test$pred_raw),
+  cap_model = dev(test$ClaimNb, test$pred_cap))
+
+sum(residuals(m_cap, "pearson")^2) / m_cap$df.residual
+m_cap_q <- update(m_cap, family = quasipoisson)
+summary(m_cap_q)$dispersion
+rel_q <- data.frame(exp(cbind(relativity = coef(m_cap_q), confint.default(m_cap_q))))
+names(rel_q) <- c("relativity", "lower", "upper")
+round(rel_q, 3)
+drop1(m_cap_q, test = "F")
+tapply(test$ClaimNb_cap, test$BonusMalusBand, sum) /
+  tapply(test$pred_cap, test$BonusMalusBand, sum)
+act <- tapply(test$ClaimNb_cap, test$BonusMalusBand, sum)
+exp_ <- tapply(test$pred_cap, test$BonusMalusBand, sum)
+data.frame(actual = act, expected = round(exp_, 1),
+           ratio = round(act / exp_, 3),
+           approx_se = round(sqrt(1.74 / act), 3))
+dir.create("outputs", showWarnings = FALSE)
+write.csv(round(rel_q, 4), "outputs/relativities_quasi.csv")
+dir.create("outputs", showWarnings = FALSE)
+saveRDS(m_raw,   "outputs/m_raw.rds")
+saveRDS(m_cap,   "outputs/m_cap.rds")
+saveRDS(m_cap_q, "outputs/m_cap_q.rds")
+factors <- c("DrivAgeBand","BonusMalusBand","VehPowerBand","VehAgeBand",
+             "Area","VehBrand","VehGas","Region")
+
+sev_train <- subset(train, ClaimNb > 0 & !is.na(AvgClaimCapped))
+sev_test  <- subset(test,  ClaimNb > 0 & !is.na(AvgClaimCapped))
+nrow(sev_train); nrow(sev_test)
+
+# AvgClaimCapped should equal TotalClaimCapped / ClaimNb
+all.equal(sev_train$TotalClaimCapped / sev_train$ClaimNb, sev_train$AvgClaimCapped)
+
+
+
+
+summary(sev_train$AvgClaimCapped)
+hist(log(sev_train$AvgClaimCapped), breaks = 50, main = "log average claim")
+
+# claims per level (look for very small counts)
+lapply(factors, function(v) table(sev_train[[v]]))
+
+# weighted one-way severity, e.g. by driver age
+one_way <- function(v) sapply(split(sev_train, sev_train[[v]]),
+                              function(d) sum(d$TotalClaimCapped) / sum(d$ClaimNb))
+round(one_way("DrivAgeBand"))
+
+
+f_sev <- as.formula(paste("AvgClaimCapped ~", paste(factors, collapse = " + ")))
+m_sev <- glm(f_sev, family = Gamma(link = "log"),
+             weights = ClaimNb, data = sev_train)
+
+summary(m_sev)
+summary(m_sev)$dispersion
+sum(is.na(coef(m_sev)))     
+drop1(m_sev, test = "F")
+
+
+
+sev_test$pred_sev <- predict(m_sev, sev_test, type = "response")
+
+# Gamma deviance (lower is better), weighted by claim count
+gdev <- function(y, mu, w) 2 * sum(w * (-log(y / mu) + (y - mu) / mu))
+base_sev <- sum(sev_train$TotalClaimCapped) / sum(sev_train$ClaimNb)
+
+c(model    = gdev(sev_test$AvgClaimCapped, sev_test$pred_sev, sev_test$ClaimNb),
+  baseline = gdev(sev_test$AvgClaimCapped, base_sev,          sev_test$ClaimNb))
+
+# actual vs expected total claim amount
+c(actual   = sum(sev_test$TotalClaimCapped),
+  expected = sum(sev_test$pred_sev * sev_test$ClaimNb))
+
+# by factor, e.g. driver age
+ave_sev <- function(v) tapply(sev_test$TotalClaimCapped, sev_test[[v]], sum) /
+  tapply(sev_test$pred_sev * sev_test$ClaimNb, sev_test[[v]], sum)
+round(ave_sev("DrivAgeBand"), 2)
+
+
+
+
+
+# predict severity for ALL test policies, then multiply by expected claims
+test$pred_sev  <- predict(m_sev, test, type = "response")
+test$pred_loss <- test$pred_cap * test$pred_sev
+test$loss      <- ifelse(is.na(test$TotalClaimCapped), 0, test$TotalClaimCapped)
+
+c(actual = sum(test$loss), predicted = sum(test$pred_loss))
+
+# decile lift chart by predicted pure premium
+test$pp  <- test$pred_loss / test$Exposure
+test$dec <- dplyr::ntile(test$pp, 10)
+lift <- aggregate(cbind(loss, pred_loss, Exposure) ~ dec, data = test, FUN = sum)
+lift$actual_pp <- lift$loss / lift$Exposure
+lift$pred_pp   <- lift$pred_loss / lift$Exposure
+round(lift, 1)
+
+plot(lift$dec, lift$actual_pp, type = "b", xlab = "Decile of predicted pure premium",
+     ylab = "Loss per policy-year", ylim = range(lift$actual_pp, lift$pred_pp))
+lines(lift$dec, lift$pred_pp, type = "b", col = "red")
+legend("topleft", c("Actual", "Predicted"), col = c("black", "red"), lty = 1)
+
+# combined relativities = frequency x severity
+rel_f <- exp(coef(m_cap)); rel_s <- exp(coef(m_sev))
+common <- setdiff(intersect(names(rel_f), names(rel_s)), "(Intercept)")
+comb <- data.frame(freq = rel_f[common], sev = rel_s[common])
+comb$combined <- comb$freq * comb$sev
+round(comb, 3)
+
+# baseline pure premium per policy-year for the reference profile
+exp(coef(m_cap)["(Intercept)"]) * exp(coef(m_sev)["(Intercept)"])
+tab <- sort(table(round(sev_train$AvgClaimCapped, 2)), decreasing = TRUE)
+head(tab, 5)
+
+v <- as.numeric(names(tab)[1])
+spike <- abs(sev_train$AvgClaimCapped - v) < 0.01
+mean(spike)            # share of records at the spike
+
+
+
+
+sev_train2 <- sev_train[!spike, ]
+sev_test2  <- sev_test[abs(sev_test$AvgClaimCapped - v) >= 0.01, ]
+
+m_sev2 <- glm(f_sev, family = Gamma("log"), weights = ClaimNb, data = sev_train2)
+summary(m_sev2)$dispersion
+
+p2 <- predict(m_sev2, sev_test2, type = "response")
+base2 <- sum(sev_train2$TotalClaimCapped) / sum(sev_train2$ClaimNb)
+c(model    = gdev(sev_test2$AvgClaimCapped, p2,    sev_test2$ClaimNb),
+  baseline = gdev(sev_test2$AvgClaimCapped, base2, sev_test2$ClaimNb))
+
+
+
+spike_vals <- as.numeric(names(tab)[tab >= 200])
+spike_vals
+
+sp_tr <- round(sev_train$AvgClaimCapped, 2) %in% spike_vals
+sp_te <- round(sev_test$AvgClaimCapped, 2)  %in% spike_vals
+mean(sp_tr)
+
+sev_train3 <- sev_train[!sp_tr, ]
+sev_test3  <- sev_test[!sp_te, ]
+
+m_sev3 <- glm(f_sev, family = Gamma("log"), weights = ClaimNb, data = sev_train3)
+summary(m_sev3)$dispersion
+
+p3 <- predict(m_sev3, sev_test3, type = "response")
+base3 <- sum(sev_train3$TotalClaimCapped) / sum(sev_train3$ClaimNb)
+c(model    = gdev(sev_test3$AvgClaimCapped, p3,    sev_test3$ClaimNb),
+  baseline = gdev(sev_test3$AvgClaimCapped, base3, sev_test3$ClaimNb))
+
+
+
+base_sev <- sum(sev_train$TotalClaimCapped) / sum(sev_train$ClaimNb)
+test$pred_loss_c <- test$pred_cap * base_sev
+c(actual = sum(test$loss), predicted = sum(test$pred_loss_c))
+
+
+base_sev     # average claim, to quote in the README
+exp(coef(m_cap_q)["(Intercept)"]) * base_sev    # baseline pure premium
+
+test$pp_c <- test$pred_loss_c / test$Exposure
+test$dec_c <- dplyr::ntile(test$pp_c, 10)
+lift_c <- aggregate(cbind(loss, pred_loss_c, Exposure) ~ dec_c, data = test, FUN = sum)
+lift_c$actual_pp <- lift_c$loss / lift_c$Exposure
+lift_c$pred_pp   <- lift_c$pred_loss_c / lift_c$Exposure
+round(lift_c, 1)
+
+dir.create("outputs", showWarnings = FALSE)
+write.csv(round(lift_c, 2), "outputs/lift_pure_premium.csv", row.names = FALSE)
+png("outputs/lift_chart.png", width = 800, height = 550)
+plot(lift_c$dec_c, lift_c$actual_pp, type = "b", xlab = "Decile of predicted pure premium",
+     ylab = "Loss per policy-year", ylim = range(lift_c$actual_pp, lift_c$pred_pp))
+lines(lift_c$dec_c, lift_c$pred_pp, type = "b", col = "red")
+legend("topleft", c("Actual", "Predicted"), col = c("black", "red"), lty = 1)
+dev.off()
+dir.create("outputs", showWarnings = FALSE)
+
+b0 <- exp(coef(m_cap_q)["(Intercept)"])
+final_summary <- data.frame(
+  item  = c("train_rows", "test_rows", "avg_claim_capped", "baseline_frequency",
+            "baseline_pure_premium", "freq_dispersion",
+            "test_actual_loss", "test_predicted_loss"),
+  value = c(nrow(train), nrow(test), base_sev, b0, b0 * base_sev,
+            summary(m_cap_q)$dispersion,
+            sum(test$loss), sum(test$pred_loss_c)))
+write.csv(final_summary, "outputs/final_summary.csv", row.names = FALSE)
+
+list.files("outputs")          # check what is there
+readLines(".gitignore")        # should include outputs/*.rds
+
